@@ -66,6 +66,21 @@
   .login { max-width: 420px; margin: 40px auto; text-align: center; }
   @media (max-width: 720px) { .tabs { flex-wrap: wrap; } .tabs button { flex: 1 1 30%; padding: 8px 4px; font-size: 14px; } }
   #gbtn { display: flex; justify-content: center; margin: 18px 0 6px; min-height: 44px; }
+  .badge.late { background: var(--alert); }
+  .tag.late { background: var(--warn-bg); color: var(--warn); font-weight: 700; }
+  .tag.night { background: #efe7fb; color: #5b3c8c; }
+  .sub2 { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
+  .sub2 button { border: 1px solid var(--line); background: #fff; color: var(--sub); border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 14px; cursor: pointer; }
+  .sub2 button.on { background: var(--main); border-color: var(--main); color: #fff; }
+  .item.late { border-left-color: var(--warn); }
+  .conf { background: var(--alert-bg); color: var(--alert); border-radius: 8px; padding: 8px 10px; margin-top: 8px; font-size: 14px; }
+  .conf label { display: flex; gap: 6px; align-items: flex-start; font-weight: 400; margin: 4px 0 0; font-size: 14px; }
+  .conf input { width: 16px; height: 16px; margin-top: 4px; flex: 0 0 16px; }
+  .mask { position: fixed; inset: 0; background: rgba(40,20,30,.5); display: flex; align-items: center; justify-content: center; z-index: 30; padding: 12px; }
+  .dlg { background: var(--card); border-radius: 14px; padding: 16px; width: 100%; max-width: 640px; max-height: 94vh; overflow-y: auto; }
+  #pad { display: block; width: 100%; height: 220px; border: 2px dashed var(--main-2); border-radius: 10px; background: #fff; touch-action: none; margin-top: 8px; }
+  .chk { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; margin-top: 12px; }
+  .chk input { width: 18px; height: 18px; margin-top: 3px; flex: 0 0 18px; }
 </style>
 </head>
 <body>
@@ -158,16 +173,18 @@ async function afterAction(r) {
   await loadInit(true);
 }
 function renderTabs() {
-  const t = [['book', '新增代約'], ['walk', '當日臨時登記'], ['find', '查詢／取消／改期'], ['list', '今日／明日名單'], ['review', '綁定審核']];
+  const t = [['book', '新增代約'], ['walk', '當日臨時登記'], ['find', '查詢／取消／改期'], ['list', '今日／明日名單'], ['review', '綁定審核'], ['leave', '請假外出']];
   $('tabs').innerHTML = t.map(x => '<button class="' + (TAB === x[0] ? 'on' : '') + '" onclick="go(\'' + x[0] + '\')">' + x[1] +
-    (x[0] === 'review' && D.pendingCount ? '<span class="badge">' + D.pendingCount + '</span>' : '') + '</button>').join('');
+    (x[0] === 'review' && D.pendingCount ? '<span class="badge">' + D.pendingCount + '</span>' : '') +
+    (x[0] === 'leave' && D.leavePending ? '<span class="badge">' + D.leavePending + '</span>' : '') +
+    (x[0] === 'leave' && D.leaveOverdue ? '<span class="badge late">逾時 ' + D.leaveOverdue + '</span>' : '') + '</button>').join('');
 }
 function render() {
   $('app').innerHTML = '<datalist id="resList">' + D.residents.map(x => '<option value="' + esc(x.bed + ' ' + x.name) + '">' +
     esc((x.pid ? '護號 ' + x.pid : '') + (x.status === '住院中' ? '　住院中' : '')) + '</option>').join('') + '</datalist>' +
     '<div class="tabs" id="tabs"></div><div id="pane"></div>';
   renderTabs();
-  ({ book: paneBook, walk: paneWalk, find: paneFind, list: paneList, review: paneReview })[TAB]();
+  ({ book: paneBook, walk: paneWalk, find: paneFind, list: paneList, review: paneReview, leave: paneLeave })[TAB]();
 }
 function go(t) { TAB = t; render(); }
 function bedOf(v) {
@@ -322,7 +339,11 @@ async function loadList() {
   LISTTEXT = r.text;
   const people = r.rows.reduce((n, x) => n + Number(x.visitors || 0), 0);
   let html = '<h2 style="margin-top:12px">' + esc(r.label) + '　共 ' + r.rows.length + ' 組 ' + people + ' 位</h2>';
-  if (!r.rows.length) { $('lBody').innerHTML = html + '<div class="hint">沒有預約</div>'; return; }
+  const lv = (r.leaves || []).length ? '<h2 style="margin-top:16px">請假外出</h2><div class="tbl"><table><tr><th>出／返</th><th>時間</th><th>護號</th><th>床號</th><th>住民</th><th>陪同</th><th>預計返院</th><th>留餐</th><th>狀態</th></tr>' +
+    r.leaves.map(x => '<tr><td>' + esc(x.kind) + '</td><td>' + esc(x.time) + '</td><td>' + esc(x.leave.pid) + '</td><td>' + esc(x.leave.bed) + '</td><td>' + esc(x.leave.resident) +
+      (x.leave.overnight ? '<span class="tag night">外宿</span>' : '') + '</td><td>' + esc(x.leave.escort + '（' + x.leave.relation + '）') + '</td><td>' + esc(x.leave.backLabel) + '</td><td>' + esc(x.leave.meal) + '</td><td>' + esc(x.leave.status) + '</td></tr>').join('') +
+    '</table></div>' : '';
+  if (!r.rows.length) { $('lBody').innerHTML = html + '<div class="hint">沒有預約</div>' + lv; return; }
   html += '<div class="tbl"><table><tr><th>時段</th><th>樓層</th><th>護號</th><th>床號</th><th>住民</th><th>家屬</th><th>人數</th><th>手機</th><th>備註</th></tr>';
   let cur = '';
   r.rows.forEach(x => {
@@ -330,7 +351,7 @@ async function loadList() {
     html += '<tr><td>' + esc(x.slot) + '</td><td>' + esc(x.floor) + '</td><td>' + esc(x.pid) + '</td><td>' + esc(x.bed) + '</td><td>' + esc(x.resident) +
       (x.source === '臨時' ? '<span class="tag walk">臨時</span>' : '') + '</td><td>' + esc(x.family) + '</td><td>' + esc(x.visitors) + '</td><td>' + esc(x.phone) + '</td><td>' + esc(x.note) + '</td></tr>';
   });
-  $('lBody').innerHTML = html + '</table></div>';
+  $('lBody').innerHTML = html + '</table></div>' + lv;
 }
 async function copyList() {
   try { await navigator.clipboard.writeText(LISTTEXT); msg('lMsg', 'ok', '已複製，可以貼到 LINE'); }
@@ -364,6 +385,185 @@ async function doReview(id, decision) {
   msg('rMsg', 'ok', id + ' 已' + (decision === '核准' ? '核准，家屬重新打開預約網頁即可預約' : '拒絕'));
   const el = $('rv' + id); if (el) el.remove();
   await afterAction(r);
+}
+
+/* ---------- 請假外出 ---------- */
+let LSUB = 'pending', LD = null;
+async function paneLeave() {
+  $('pane').innerHTML = '<div class="card"><h2>請假外出</h2><div class="sub2" id="lsub"></div><div id="lvMsg" class="hide"></div><div id="lvBody"><div class="center"><div class="spin"></div></div></div></div>';
+  await loadLeave();
+}
+async function loadLeave(keepMsg) {
+  const r = await api('staffLeaveData');
+  if (!$('lvBody')) return;
+  if (!r.ok) return msg('lvMsg', 'err', r.error);
+  LD = r;
+  if (!keepMsg) clearMsg('lvMsg');
+  drawLeave();
+}
+function lsubGo(k) { LSUB = k; clearMsg('lvMsg'); drawLeave(); }
+function drawLeave() {
+  const late = LD.todayBack.filter(x => x.overdue).length;
+  const subs = [['pending', '待審核', LD.pending.length], ['out', '今日外出', LD.todayOut.length], ['back', '今日返回', LD.todayBack.length],
+    ['away', '在外名單', LD.outNow.length], ['find', '查詢與補登', 0]];
+  $('lsub').innerHTML = subs.map(s => '<button class="' + (LSUB === s[0] ? 'on' : '') + '" onclick="lsubGo(\'' + s[0] + '\')">' + s[1] +
+    (s[2] ? '（' + s[2] + '）' : '') + (s[0] === 'back' && late ? '<span class="badge late">逾時 ' + late + '</span>' : '') + '</button>').join('');
+  const empty = t => '<div class="hint" style="margin-top:12px">' + t + '</div>';
+  if (LSUB === 'pending') $('lvBody').innerHTML = LD.pending.length ? LD.pending.map(pendingItem).join('') : empty('目前沒有待審核的外出申請。');
+  else if (LSUB === 'out') $('lvBody').innerHTML = '<div class="hint">今天預計出門、已核准還沒出門的住民（含之前沒點到的）。陪同家屬簽名後才會記錄出門。</div>' +
+    (LD.todayOut.length ? LD.todayOut.map(x => leaveItem(x, '<button class="btn sm" onclick="openSign(\'' + x.id + '\')">出門（簽名）</button>')).join('') : empty('今天沒有要出門的住民。'));
+  else if (LSUB === 'back') $('lvBody').innerHTML = '<div class="hint">今天預計返院的住民，加上已逾時未返的（過了預計返院 ' + LD.buffer + ' 小時）。</div>' +
+    (LD.todayBack.length ? LD.todayBack.map(backItem).join('') : empty('今天沒有要返院的住民。')) +
+    (LD.backToday.length ? '<h2 style="margin-top:16px">今天已返院</h2>' + LD.backToday.map(x => leaveItem(x, '')).join('') : '');
+  else if (LSUB === 'away') $('lvBody').innerHTML = LD.outNow.length ? '<div class="hint">目前外出中（含多日外宿），依預計返院時間排序。</div>' + LD.outNow.map(backItem).join('') : empty('目前沒有外出中的住民。');
+  else drawLeaveFind();
+}
+function leaveTags(x) {
+  return (x.overnight ? '<span class="tag night">外宿</span>' : '') + (x.overdue ? '<span class="tag late">逾時未返</span>' : '') +
+    '<span class="tag">' + esc(x.status) + '</span>' + (x.source === '櫃台代填' ? '<span class="tag walk">代填</span>' : '');
+}
+function leaveItem(x, acts) {
+  return '<div class="item' + (x.overdue ? ' late' : '') + '"><div class="top">' + esc(x.bed + ' ' + x.resident) + (x.pid ? '<span class="hint">　護號 ' + esc(x.pid) + '</span>' : '') + leaveTags(x) + '</div>' +
+    '<div class="sub">外出 ' + esc(x.outLabel) + '　→　預計返院 ' + esc(x.backLabel) + (x.meal ? '<span class="tag' + (/^留/.test(x.meal) ? ' walk' : '') + '">' + esc(x.meal) + '</span>' : '') + '<br>陪同 ' + esc(x.escort + '（' + x.relation + '）' + x.escortPhone) +
+    (x.reason ? '　事由 ' + esc(x.reason) : '') + (x.note ? '<br>備註 ' + esc(x.note) : '') +
+    (x.actualOut ? '<br>實際出門 ' + esc(x.actualOut) + '（' + esc(x.outBy) + (x.signed ? '，已簽名' : '') + '）' : '') +
+    (x.actualBack ? '　實際返院 ' + esc(x.actualBack) + '（' + esc(x.backBy) + '）' : '') +
+    '<br><span class="hint">' + esc(x.id + '　申請 ' + x.family + '　' + x.created) + (x.reviewer ? esc('　審核 ' + x.reviewer + ' ' + x.reviewed) : '') + (x.reviewNote ? esc('　' + x.reviewNote) : '') + '</span></div>' +
+    (acts ? '<div class="acts">' + acts + '</div>' : '') + '</div>';
+}
+function pendingItem(x) {
+  const conf = x.conflicts.length ? '<div class="conf">外出期間已有探視預約，勾選的會一併取消（請通知家屬）：' + x.conflicts.map(c =>
+    '<label><input type="checkbox" name="cf' + x.id + '" value="' + esc(c.id) + '" checked><span>' + esc(c.label + '　' + c.family + ' ' + c.visitors + ' 位' + (c.phone ? '　' + c.phone : '') + '（' + c.id + '）') + '</span></label>').join('') + '</div>' : '';
+  return leaveItem(x, '').replace(/<\/div>$/, '') + conf +
+    '<div class="acts"><input id="rr' + x.id + '" placeholder="退回原因（退回時必填，家屬看得到）"><button class="btn sm" onclick="leaveReview(\'' + x.id + '\',\'核准\')">核准</button>' +
+    '<button class="btn sm warn" onclick="leaveReview(\'' + x.id + '\',\'退回\')">退回</button></div></div>';
+}
+function backItem(x) {
+  return leaveItem(x, '<input type="time" id="bt' + x.id + '" title="返院時間（空白＝現在）"><button class="btn sm" onclick="leaveBack(\'' + x.id + '\')">返院</button><span class="hint">時間空白＝現在</span>');
+}
+async function leaveReview(id, decision) {
+  const reason = ($('rr' + id) || {}).value || '';
+  if (decision === '退回' && !reason.trim()) return msg('lvMsg', 'err', '請填寫退回原因');
+  const cancelIds = Array.from(document.querySelectorAll('input[name="cf' + id + '"]:checked')).map(x => x.value);
+  if (decision === '退回' && !confirm('確定退回 ' + id + '？')) return;
+  const r = await api('staffLeaveReview', { id: id, decision: decision, reason: reason, cancelIds: decision === '核准' ? cancelIds : [], withInit: true });
+  if (!r.ok) return msg('lvMsg', 'err', r.error);
+  await afterAction(r);
+  await loadLeave(true);
+  msg('lvMsg', 'ok', id + (decision === '核准' ? ' 已核准，請依內部流程通知護理站、廚房。' + (r.cancelled.length ? '\n已取消探視 ' + r.cancelled.join('、') + '，請通知家屬。' : '') : ' 已退回。'));
+}
+async function leaveBack(id) {
+  const t = ($('bt' + id) || {}).value || '';
+  const r = await api('staffLeaveBack', { id: id, time: t, withInit: true });
+  if (!r.ok) return msg('lvMsg', 'err', r.error);
+  await afterAction(r); await loadLeave(true);
+  msg('lvMsg', 'ok', r.leave.bed + ' ' + r.leave.resident + ' 已返院（' + r.leave.actualBack + '）');
+}
+
+/* 出門簽名 */
+let PAD = null;
+function openSign(id) {
+  const x = LD.todayOut.find(y => y.id === id);
+  const m = document.createElement('div');
+  m.className = 'mask'; m.id = 'sgMask';
+  m.innerHTML = '<div class="dlg"><h2>出門簽名</h2><div class="sub"><b>' + esc(x.bed + ' ' + x.resident) + '</b>　預計返院 ' + esc(x.backLabel) +
+    '<br>請陪同家屬 <b>' + esc(x.escort) + '</b>（' + esc(x.relation) + '）在下面框內簽名</div><canvas id="pad"></canvas>' +
+    '<div class="acts"><button class="btn sm ghost" onclick="padClear()">清除重簽</button><span style="flex:1"></span>' +
+    '<label style="margin:0;font-weight:400;font-size:14px">出門時間</label><input type="time" id="sgTime" style="flex:0 0 120px"><span class="hint">空白＝現在</span></div>' +
+    '<div id="sgMsg" class="hide"></div><div class="acts"><button class="btn" id="sgBtn" onclick="doSignOut(\'' + id + '\')">確認出門</button><button class="btn ghost" onclick="closeSign()">取消</button></div></div>';
+  document.body.appendChild(m);
+  padInit($('pad'));
+}
+function closeSign() { const m = $('sgMask'); if (m) m.remove(); PAD = null; }
+function padInit(c) {
+  const ratio = Math.max(1, window.devicePixelRatio || 1);
+  const w = c.clientWidth, h = c.clientHeight;
+  c.width = Math.round(w * ratio); c.height = Math.round(h * ratio);
+  const g = c.getContext('2d');
+  g.scale(ratio, ratio); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  g.lineWidth = 2.6; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#1a1a1a';
+  PAD = { c: c, g: g, w: w, h: h, n: 0, down: false };
+  const pos = e => { const b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  c.onpointerdown = e => { e.preventDefault(); clearMsg('sgMsg'); c.setPointerCapture(e.pointerId); PAD.down = true; const p = pos(e); g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(p[0] + 0.1, p[1] + 0.1); g.stroke(); };
+  c.onpointermove = e => { if (!PAD || !PAD.down) return; const p = pos(e); g.lineTo(p[0], p[1]); g.stroke(); PAD.n++; };
+  c.onpointerup = c.onpointercancel = () => { if (PAD) PAD.down = false; };
+}
+function padClear() { if (!PAD) return; PAD.g.fillStyle = '#fff'; PAD.g.fillRect(0, 0, PAD.w, PAD.h); PAD.n = 0; }
+async function doSignOut(id) {
+  if (!PAD || PAD.n < 8) return msg('sgMsg', 'err', '請陪同家屬先簽名');
+  $('sgBtn').disabled = true;
+  const r = await api('staffLeaveOut', { id: id, sign: PAD.c.toDataURL('image/png'), time: $('sgTime').value, withInit: true });
+  if (!r.ok) { $('sgBtn').disabled = false; return msg('sgMsg', 'err', r.error); }
+  closeSign();
+  await afterAction(r); await loadLeave(true);
+  msg('lvMsg', 'ok', r.leave.bed + ' ' + r.leave.resident + ' 已出門（' + r.leave.actualOut + '），預計返院 ' + r.leave.backLabel);
+}
+
+/* 查詢與補登、代填申請 */
+function mealOf(t) { return t >= '11:00' && t <= '13:00' ? '中餐' : t >= '17:00' && t <= '19:00' ? '晚餐' : ''; }
+function drawLeaveFind() {
+  $('lvBody').innerHTML = '<div class="grid"><div class="w4">' + residentField('lvRes', 'leaveFind()') + '</div></div>' +
+    '<button class="btn" onclick="leaveFind()">查詢</button><div class="hint">列出這位住民 30 天內的外出，可取消（出門前）、補登或修正實際出門、返院時間。</div>' +
+    '<div id="lvList"></div><div id="lvForm"></div>';
+}
+function dtLocal(s) { return s ? s.replace(' ', 'T') : ''; }
+async function leaveFind(keepMsg) {
+  const bed = bedOf(($('lvRes') || {}).value);
+  if (!bed) return msg('lvMsg', 'err', '請從清單選擇住民');
+  if (!keepMsg) clearMsg('lvMsg');
+  const r = await api('staffLeaveFind', { bed: bed });
+  if (!$('lvList')) return;
+  if (!r.ok) return msg('lvMsg', 'err', r.error);
+  $('lvList').innerHTML = r.leaves.length ? r.leaves.map(x => {
+    let acts = '';
+    if (x.status === '待審核' || x.status === '已核准') acts += '<input id="cr' + x.id + '" placeholder="取消原因（選填）"><button class="btn sm warn" onclick="leaveCancel(\'' + x.id + '\')">取消</button>';
+    const fix = ['已核准', '外出中', '已返院'].indexOf(x.status) >= 0 ? '<div class="acts"><span class="hint">補登／修正：</span><input type="datetime-local" id="fo' + x.id + '" value="' + dtLocal(x.actualOut) + '" title="實際出門">' +
+      '<input type="datetime-local" id="fb' + x.id + '" value="' + dtLocal(x.actualBack) + '" title="實際返院"><button class="btn sm ghost" onclick="leaveFix(\'' + x.id + '\')">儲存</button></div>' : '';
+    return leaveItem(x, acts).replace(/<\/div>$/, '') + fix + '</div>';
+  }).join('') : '<div class="hint" style="margin-top:12px">30 天內沒有外出紀錄。</div>';
+  drawLeaveForm(bed);
+}
+function drawLeaveForm(bed) {
+  const res = resOf(bed);
+  $('lvForm').innerHTML = '<h2 style="margin-top:18px">代填外出申請：' + esc(bed + ' ' + (res ? res.name : '')) + '</h2>' +
+    '<div class="hint">家屬來電申請時使用。代填的一樣要再到「待審核」按核准。最遠可申請到 ' + esc(LD.maxDate) + '。</div>' +
+    '<div class="grid"><div><label>外出日期</label><input type="date" id="aoD" min="' + LD.today + '" max="' + LD.maxDate + '"></div><div><label>外出時間</label><input type="time" id="aoT"></div>' +
+    '<div><label>預計返院日期</label><input type="date" id="abD" min="' + LD.today + '"></div><div><label>預計返院時間</label><input type="time" id="abT"></div>' +
+    '<div><label>陪同人姓名</label><input id="aEs"></div><div><label>關係</label><input id="aRel" placeholder="例：兒子"></div>' +
+    '<div class="w2"><label>陪同人手機</label><input id="aPh" type="tel" placeholder="09xxxxxxxx"></div>' +
+    '<div class="w4" id="aMeal"></div>' +
+    '<div class="w2"><label>事由 <span class="opt">選填</span></label><input id="aRs" placeholder="例：回家過節"></div><div class="w2"><label>備註 <span class="opt">選填</span></label><input id="aNt"></div></div>' +
+    '<label class="chk"><input type="checkbox" id="aOk"><span>已向家屬說明外出注意事項（' + esc(LD.consent) + '）</span></label>' +
+    '<button class="btn" id="aBtn" onclick="leaveApply(\'' + bed + '\')">送出申請</button>';
+  $('aoD').onchange = () => { if (!$('abD').value || $('abD').value < $('aoD').value) $('abD').value = $('aoD').value; };
+  $('abT').onchange = $('abT').oninput = () => {
+    const k = mealOf($('abT').value), old = (document.querySelector('input[name="aMeal"]:checked') || {}).value || '';
+    $('aMeal').innerHTML = k ? '<label>預計 ' + esc($('abT').value) + ' 返院，是否留' + k + '？</label><div class="acts" style="margin-top:0">' +
+      ['是', '否'].map(x => '<label class="chk" style="margin:0"><input type="radio" name="aMeal" value="' + x + '"' + (old === x ? ' checked' : '') + '><span>' + (x === '是' ? '要留' + k : '不用留') + '</span></label>').join('') + '</div>' : '';
+  };
+}
+async function leaveApply(bed) {
+  $('aBtn').disabled = true;
+  const r = await api('staffLeaveApply', { bed: bed, outDate: $('aoD').value, outTime: $('aoT').value, backDate: $('abD').value, backTime: $('abT').value,
+    escort: $('aEs').value, relation: $('aRel').value, escortPhone: $('aPh').value, reason: $('aRs').value, note: $('aNt').value,
+    meal: (document.querySelector('input[name="aMeal"]:checked') || {}).value || '', agree: $('aOk').checked, withInit: true });
+  $('aBtn').disabled = false;
+  if (!r.ok) return msg('lvMsg', 'err', r.error);
+  await afterAction(r); LD = Object.assign(LD, { pending: LD.pending.concat([r.leave]) });
+  msg('lvMsg', 'ok', '已代填 ' + r.leave.id + '（' + r.leave.outLabel + ' 至 ' + r.leave.backLabel + '），請到「待審核」核准。');
+  leaveFind(true);
+}
+async function leaveCancel(id) {
+  if (!confirm('確定取消 ' + id + '？')) return;
+  const r = await api('staffLeaveCancel', { id: id, reason: ($('cr' + id) || {}).value || '', withInit: true });
+  if (!r.ok) return msg('lvMsg', 'err', r.error);
+  await afterAction(r); msg('lvMsg', 'ok', id + ' 已取消。'); leaveFind(true);
+}
+async function leaveFix(id) {
+  const o = ($('fo' + id) || {}).value || '', b = ($('fb' + id) || {}).value || '';
+  const r = await api('staffLeaveFix', { id: id, actualOut: o.replace('T', ' '), actualBack: b.replace('T', ' '), withInit: true });
+  if (!r.ok) return msg('lvMsg', 'err', r.error);
+  await afterAction(r); msg('lvMsg', 'ok', id + ' 已儲存：出門 ' + (r.leave.actualOut || '—') + '、返院 ' + (r.leave.actualBack || '—')); leaveFind(true);
 }
 
 start();

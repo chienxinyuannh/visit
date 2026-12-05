@@ -70,6 +70,8 @@
   header { position: relative; }
   .sync { position: absolute; right: 16px; bottom: 12px; font-size: 13px; opacity: .85; }
   footer { max-width: 560px; margin: 0 auto; padding: 0 14px 30px; color: var(--sub); font-size: 14px; }
+  .tag.night { background: #efe7fb; color: #5b3c8c; } .tag.ok { background: var(--ok-bg); color: var(--ok); }
+  .consent { background: var(--soft); border-radius: 8px; padding: 10px 12px; margin-top: 12px; font-size: 15px; white-space: pre-wrap; }
 </style>
 </head>
 <body>
@@ -229,12 +231,13 @@ function render() {
   const mineCount = S.me.bookings.filter(b => b.status === '已預約').length;
   app.innerHTML = flash +
     '<div class="tabs"><button data-tab="book" class="' + (S.tab === 'book' ? 'on' : '') + '">預約探視</button>' +
-    '<button data-tab="mine" class="' + (S.tab === 'mine' ? 'on' : '') + '">我的預約' + (mineCount ? '（' + mineCount + '）' : '') + '</button></div>' +
-    (S.tab === 'book' ? bookView() : mineView()) +
+    '<button data-tab="mine" class="' + (S.tab === 'mine' ? 'on' : '') + '">我的預約' + (mineCount ? '（' + mineCount + '）' : '') + '</button>' +
+    '<button data-tab="leave" class="' + (S.tab === 'leave' ? 'on' : '') + '">請假外出</button></div>' +
+    (S.tab === 'book' ? bookView() : S.tab === 'leave' ? leaveView() : mineView()) +
     pendingView() +
     '<button class="link" data-tab="bind">＋ 綁定其他住民</button>';
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); window.scrollTo(0, 0); });
-  if (S.tab === 'book') bookEvents(); else mineEvents();
+  if (S.tab === 'book') bookEvents(); else if (S.tab === 'leave') leaveEvents(); else mineEvents();
 }
 
 function pendingView() {
@@ -334,7 +337,15 @@ function splitConfirm(text, okLabel, onYes, onBack) {
   document.getElementById('sp_no').onclick = onBack || closeSheet;
 }
 
-function pickerHtml(prefix, date, slot, floor, resident) {
+/** 住民在這個時段請假外出（已核准）→ 回傳外出期間文字；沒有回傳 ''。 */
+function leaveBlock(bed, date, label) {
+  const m = String(label || '').match(/(\d{2}:\d{2})~(\d{2}:\d{2})/);
+  if (!bed || !m || !S.me || !S.me.leaveBlocks) return '';
+  const from = date + ' ' + m[1], to = date + ' ' + m[2];
+  const hit = S.me.leaveBlocks.find(x => x.bed === bed && x.from < to && from < x.to);
+  return hit ? hit.label : '';
+}
+function pickerHtml(prefix, date, slot, floor, resident, bed) {
   const days = S.days || [];
   const d = days.find(x => x.date === date);
   const warn = splitWarn(date, floor, resident);
@@ -346,9 +357,12 @@ function pickerHtml(prefix, date, slot, floor, resident) {
       '<small>' + Number(m[1]) + '月</small><b>' + Number(m[2]) + '</b><small>週' + m[3] + '</small></button>';
   }).join('') + '</div>' + (warn ? '<div class="msg alert" style="margin:4px 0 0">' + esc(warn) + '</div>' : '');
   if (d) {
-    h += '<label>時段</label><div class="slots">' + d.slots.filter(s => s.open || s.reason !== '此時段不開放').map(s =>
-      '<button class="slot' + (s.code === slot ? ' on' : '') + '" data-' + prefix + 'slot="' + s.code + '"' + (s.bookable ? '' : ' disabled') + '>' +
-      '<span class="t">' + esc(s.label.slice(2)) + '</span><span class="n">' + (s.bookable ? '剩 ' + s.left + ' 組' : esc(s.reason)) + '</span></button>').join('') + '</div>';
+    h += '<label>時段</label><div class="slots">' + d.slots.filter(s => s.open || s.reason !== '此時段不開放').map(s => {
+      const away = s.bookable && leaveBlock(bed, date, s.label);
+      const ok = s.bookable && !away;
+      return '<button class="slot' + (s.code === slot && ok ? ' on' : '') + '" data-' + prefix + 'slot="' + s.code + '"' + (ok ? '' : ' disabled') + '>' +
+        '<span class="t">' + esc(s.label.slice(2)) + '</span><span class="n">' + (away ? '住民請假外出' : s.bookable ? '剩 ' + s.left + ' 組' : esc(s.reason)) + '</span></button>';
+    }).join('') + '</div>';
   }
   return h;
 }
@@ -371,7 +385,8 @@ function bookView() {
     return h + '<div class="msg err" style="margin-top:12px">住民目前住院中，暫停探視預約。如需協助請洽社工。</div></div>';
   }
   if (!S.date) return h + '<div class="msg info" style="margin-top:12px">近期沒有可預約的時段。</div></div>';
-  h += pickerHtml('', S.date, S.slot, cur.floor, cur.resident);
+  if (S.slot && leaveBlock(cur.bed, S.date, ((S.days || []).find(x => x.date === S.date) || { slots: [] }).slots.filter(s => s.code === S.slot).map(s => s.label)[0])) S.slot = '';
+  h += pickerHtml('', S.date, S.slot, cur.floor, cur.resident, cur.bed);
   const max = S.me.maxVisitors || 4;
   h += '<div class="row"><div><label>人數</label><select id="b_n">' +
     Array.from({ length: max }, (_, i) => '<option>' + (i + 1) + '</option>').join('') + '</select></div><div></div></div>' +
@@ -482,7 +497,7 @@ async function moveSheet(id) {
   st.date = firstOpenDate();
   const draw = () => {
     sheet('<h2>改期</h2><div class="hint">原預約：' + esc(b.dateLabel + ' ' + b.slotLabel.slice(2)) + '</div>' +
-      pickerHtml('m', st.date, st.slot, b.floor, b.resident) +
+      pickerHtml('m', st.date, st.slot, b.floor, b.resident, b.bed) +
       '<button class="btn" id="m_go"' + (st.slot ? '' : ' disabled') + '>確認改期</button><button class="btn ghost" id="m_no">返回</button>');
     layer.querySelectorAll('[data-mdate]').forEach(x => x.onclick = () => {
       st.date = x.dataset.mdate; st.slot = ''; draw();
@@ -519,6 +534,95 @@ async function moveSheet(id) {
     if (st.slot && !(s && s.bookable)) st.slot = '';
     draw();
   }).catch(() => {});
+}
+
+/* ---------- 請假外出 ---------- */
+const LEAVE_HINT = { '待審核': '社工審核中，核准後才算數', '已核准': '已核准，出門時請在櫃台簽名', '外出中': '外出中', '已返院': '已返院', '已取消': '已取消', '退回': '社工退回' };
+/** 預計返院時間碰到用餐時段：11:00～13:00 中餐、17:00～19:00 晚餐。 */
+function mealOf(t) { return t >= '11:00' && t <= '13:00' ? '中餐' : t >= '17:00' && t <= '19:00' ? '晚餐' : ''; }
+function leaveView() {
+  const list = approved();
+  const cur = list.find(b => b.bed === S.bed) || list[0];
+  const cfg = S.me.leaveCfg || {};
+  const today = todayTW();
+  let h = myLeavesView() + '<div class="card"><h2>申請請假外出</h2>';
+  if (list.length > 1) h += '<label style="margin-top:0">住民</label><div class="people">' + list.map(b => '<button class="chip' + (b.bed === cur.bed ? ' on' : '') + '" data-lbed="' + esc(b.bed) + '">' + esc(b.resident) + '</button>').join('') + '</div>';
+  else h += '<div class="hint">住民：' + esc(cur.resident) + '</div>';
+  if (cfg.beds && cfg.beds.indexOf(cur.bed) < 0) return h + '<div class="msg info" style="margin-top:12px">請假外出限住民的家屬聯絡人申請。如需申請，請洽社工' +
+    (S.me.tel ? '：<a href="tel:' + esc(S.me.tel.replace(/[^\d#]/g, '')) + '">' + esc(S.me.tel) + '</a>' : '') + '。</div></div>';
+  if (cur.hospitalized) return h + '<div class="msg err" style="margin-top:12px">住民目前住院中，無法申請外出。如需協助請洽社工。</div></div>';
+  h += '<div class="row"><div><label>外出日期</label><input type="date" id="lo_d" min="' + today + '" max="' + esc(cfg.maxDate || '') + '"></div><div><label>外出時間</label><input type="time" id="lo_t"></div></div>' +
+    '<div class="row"><div><label>預計返院日期</label><input type="date" id="lb_d" min="' + today + '"></div><div><label>預計返院時間</label><input type="time" id="lb_t"></div></div>' +
+    '<div id="l_meal"></div>' +
+    '<div class="hint">可以外宿過夜；預計返院的日期和時間一定要填。當天的外出請在 ' + esc(S.me.sameDayCutoff || '08:00') + ' 前申請。</div>' +
+    '<div class="row"><div><label>陪同人姓名</label><input id="l_es" value="' + esc(cur.family || '') + '"></div><div><label>關係</label><select id="l_rel">' +
+    RELATIONS.map(x => '<option' + (x === cur.relation ? ' selected' : '') + '>' + x + '</option>').join('') + '</select></div></div>' +
+    '<label>陪同人手機</label><input id="l_ph" type="tel" inputmode="numeric" placeholder="09xx-xxx-xxx">' +
+    '<label>事由 <span class="opt">（選填，例：回家過節、看門診）</span></label><input id="l_rs" maxlength="50">' +
+    '<label>備註 <span class="opt">（選填）</span></label><input id="l_nt" maxlength="100">' +
+    '<div class="consent">' + esc(cfg.consent || '') + '</div>' +
+    '<label class="check"><input type="checkbox" id="l_ok"><span>我已了解並同意上面的外出注意事項</span></label>' +
+    '<button class="btn" id="l_go">送出申請</button><div class="hint">送出後由社工審核，核准後才算數。出門時請陪同家屬在櫃台簽名。</div></div>';
+  return h;
+}
+function myLeavesView() {
+  const list = (S.me.leaves || []);
+  if (!list.length) return '';
+  return '<h2 style="margin:4px 0 8px">我的外出申請</h2>' + list.map(x => {
+    const off = x.status === '已取消' || x.status === '退回';
+    return '<div class="card bk' + (off ? ' off' : '') + '"><div class="when">' + esc(x.outLabel) +
+      '<span class="tag' + (x.status === '已核准' ? ' ok' : off || x.status === '待審核' ? ' wait' : '') + '">' + esc(x.status) + '</span>' + (x.overnight ? '<span class="tag night">外宿</span>' : '') + '</div>' +
+      '<div class="who">' + esc(x.resident) + '　預計返院 ' + esc(x.backLabel) + (x.meal ? '（' + esc(x.meal) + '）' : '') + '<br>陪同 ' + esc(x.escort + '（' + x.relation + '）') + (x.reason ? '　' + esc(x.reason) : '') +
+      '<br>編號 ' + esc(x.id) + '　' + esc(LEAVE_HINT[x.status] || '') + (x.status === '退回' && x.reviewNote ? '：' + esc(x.reviewNote) : '') + '</div>' +
+      (x.cancellable ? '<div class="acts"><button class="btn warn" data-lcancel="' + esc(x.id) + '">取消申請</button></div>' : '') + '</div>';
+  }).join('') + '<h2 style="margin:18px 0 8px">新的申請</h2>';
+}
+function leaveEvents() {
+  app.querySelectorAll('[data-lbed]').forEach(b => b.onclick = () => { S.bed = b.dataset.lbed; render(); });
+  app.querySelectorAll('[data-lcancel]').forEach(b => b.onclick = () => leaveCancelSheet(b.dataset.lcancel));
+  const od = document.getElementById('lo_d');
+  if (!od) return;
+  od.onchange = () => { const bd = document.getElementById('lb_d'); bd.min = od.value; if (!bd.value || bd.value < od.value) bd.value = od.value; };
+  const bt = document.getElementById('lb_t');
+  const mealAsk = () => {
+    const k = mealOf(bt.value), box = document.getElementById('l_meal');
+    const old = (document.querySelector('input[name="l_meal"]:checked') || {}).value || '';
+    box.innerHTML = k ? '<label>預計 ' + esc(bt.value) + ' 返院，是否留' + k + '？</label><div class="people">' +
+      ['是', '否'].map(x => '<label class="chip" style="display:flex;gap:6px;align-items:center;margin:0;font-weight:400"><input type="radio" name="l_meal" value="' + x + '" style="width:18px;height:18px"' + (old === x ? ' checked' : '') + '>' + (x === '是' ? '要留' + k : '不用留') + '</label>').join('') + '</div>' : '';
+  };
+  bt.onchange = bt.oninput = mealAsk;
+  const go = document.getElementById('l_go');
+  go.onclick = async () => {
+    const v = id => document.getElementById(id).value.trim();
+    const meal = (document.querySelector('input[name="l_meal"]:checked') || {}).value || '';
+    if (mealOf(v('lb_t')) && !meal) return toast('請選擇是否留' + mealOf(v('lb_t')));
+    if (!v('lo_d') || !v('lo_t') || !v('lb_d') || !v('lb_t')) return toast('請填寫外出與預計返院的日期、時間');
+    if (!v('l_es') || !/^09\d{8}$/.test(v('l_ph').replace(/\D/g, ''))) return toast('請填寫陪同人姓名與手機（09 開頭 10 碼）');
+    if (!document.getElementById('l_ok').checked) return toast('請勾選同意外出注意事項');
+    go.disabled = true; go.textContent = '送出中…';
+    try {
+      const r = await api('leaveApply', { bed: S.bed || approved()[0].bed, outDate: v('lo_d'), outTime: v('lo_t'), backDate: v('lb_d'), backTime: v('lb_t'),
+        escort: v('l_es'), relation: v('l_rel'), escortPhone: v('l_ph'), reason: v('l_rs'), note: v('l_nt'), meal: meal, agree: true, withMe: true });
+      const flash = { type: 'ok', text: '已送出外出申請\n' + r.leave.outLabel + ' 至 ' + r.leave.backLabel + '\n編號 ' + r.leave.id + '\n社工審核後才算數，結果會顯示在下方。' };
+      if (r.me) { takeMe(r.me); S.flash = flash; await afterMe(); } else await reload(flash);
+    } catch (e) { go.disabled = false; go.textContent = '送出申請'; toast(e.message); }
+  };
+}
+function leaveCancelSheet(id) {
+  const x = S.me.leaves.find(y => y.id === id);
+  sheet('<h2>確定取消這筆外出申請？</h2><div class="card">' + esc(x.outLabel + ' 至 ' + x.backLabel) + '<br>' + esc(x.resident) + '　編號 ' + esc(x.id) + '</div>' +
+    '<button class="btn warn" id="lc_go">確定取消</button><button class="btn ghost" id="lc_no">不要取消</button>');
+  document.getElementById('lc_no').onclick = closeSheet;
+  const go = document.getElementById('lc_go');
+  go.onclick = async () => {
+    go.disabled = true; go.textContent = '取消中…';
+    try {
+      const r = await api('leaveCancel', { id: id, withMe: true });
+      closeSheet();
+      const flash = { type: 'ok', text: '已取消外出申請 ' + id };
+      if (r.me) { takeMe(r.me); S.flash = flash; await afterMe(); } else await reload(flash);
+    } catch (e) { closeSheet(); toast(e.message); }
+  };
 }
 
 function hideToast() { const t = document.getElementById('toast'); if (t) t.classList.add('hide'); }
