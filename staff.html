@@ -78,7 +78,7 @@
   .conf input { width: 16px; height: 16px; margin-top: 4px; flex: 0 0 16px; }
   .mask { position: fixed; inset: 0; background: rgba(40,20,30,.5); display: flex; align-items: center; justify-content: center; z-index: 30; padding: 12px; }
   .dlg { background: var(--card); border-radius: 14px; padding: 16px; width: 100%; max-width: 640px; max-height: 94vh; overflow-y: auto; }
-  #pad { display: block; width: 100%; height: 220px; border: 2px dashed var(--main-2); border-radius: 10px; background: #fff; touch-action: none; margin-top: 8px; }
+  #pad { display: block; width: 100%; height: auto; aspect-ratio: 600 / 220; border: 2px dashed var(--main-2); border-radius: 10px; background: #fff; touch-action: none; margin-top: 8px; }
   .chk { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; margin-top: 12px; }
   .chk input { width: 18px; height: 18px; margin-top: 3px; flex: 0 0 18px; }
 </style>
@@ -475,15 +475,15 @@ function openSign(id) {
   padInit($('pad'));
 }
 function closeSign() { const m = $('sgMask'); if (m) m.remove(); PAD = null; }
+/* 簽名框用固定的內部座標（600×220），畫面大小怎麼變（手機轉橫向、直向）都換算回這個座標，筆跡不會跑位 */
 function padInit(c) {
-  const ratio = Math.max(1, window.devicePixelRatio || 1);
-  const w = c.clientWidth, h = c.clientHeight;
-  c.width = Math.round(w * ratio); c.height = Math.round(h * ratio);
+  const w = 600, h = 220, ratio = 2;
+  c.width = w * ratio; c.height = h * ratio;
   const g = c.getContext('2d');
   g.scale(ratio, ratio); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
   g.lineWidth = 2.6; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#1a1a1a';
   PAD = { c: c, g: g, w: w, h: h, n: 0, down: false };
-  const pos = e => { const b = c.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  const pos = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left - c.clientLeft) * w / c.clientWidth, (e.clientY - b.top - c.clientTop) * h / c.clientHeight]; };
   c.onpointerdown = e => { e.preventDefault(); clearMsg('sgMsg'); c.setPointerCapture(e.pointerId); PAD.down = true; const p = pos(e); g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(p[0] + 0.1, p[1] + 0.1); g.stroke(); };
   c.onpointermove = e => { if (!PAD || !PAD.down) return; const p = pos(e); g.lineTo(p[0], p[1]); g.stroke(); PAD.n++; };
   c.onpointerup = c.onpointercancel = () => { if (PAD) PAD.down = false; };
