@@ -401,6 +401,11 @@ async function loadLeave(keepMsg) {
   if (!keepMsg) clearMsg('lvMsg');
   drawLeave();
 }
+/** 後端已帶回最新的外出資料就直接用，舊版後端才另外再問一次。 */
+async function takeLeave(r) {
+  if (r && r.leaveData) { LD = r.leaveData; if ($('lvBody')) drawLeave(); return; }
+  await loadLeave(true);
+}
 function lsubGo(k) { LSUB = k; clearMsg('lvMsg'); drawLeave(); }
 function drawLeave() {
   const late = LD.todayBack.filter(x => x.overdue).length;
@@ -432,7 +437,7 @@ function leaveItem(x, acts) {
     (acts ? '<div class="acts">' + acts + '</div>' : '') + '</div>';
 }
 function pendingItem(x) {
-  const conf = x.conflicts.length ? '<div class="conf">外出期間已有探視預約，勾選的會一併取消（請通知家屬）：' + x.conflicts.map(c =>
+  const conf = (x.conflicts || []).length ? '<div class="conf">外出期間已有探視預約，勾選的會一併取消（請通知家屬）：' + x.conflicts.map(c =>
     '<label><input type="checkbox" name="cf' + x.id + '" value="' + esc(c.id) + '" checked><span>' + esc(c.label + '　' + c.family + ' ' + c.visitors + ' 位' + (c.phone ? '　' + c.phone : '') + '（' + c.id + '）') + '</span></label>').join('') + '</div>' : '';
   return leaveItem(x, '').replace(/<\/div>$/, '') + conf +
     '<div class="acts"><input id="rr' + x.id + '" placeholder="退回原因（退回時必填，家屬看得到）"><button class="btn sm" onclick="leaveReview(\'' + x.id + '\',\'核准\')">核准</button>' +
@@ -446,17 +451,16 @@ async function leaveReview(id, decision) {
   if (decision === '退回' && !reason.trim()) return msg('lvMsg', 'err', '請填寫退回原因');
   const cancelIds = Array.from(document.querySelectorAll('input[name="cf' + id + '"]:checked')).map(x => x.value);
   if (decision === '退回' && !confirm('確定退回 ' + id + '？')) return;
-  const r = await api('staffLeaveReview', { id: id, decision: decision, reason: reason, cancelIds: decision === '核准' ? cancelIds : [], withInit: true });
+  const r = await api('staffLeaveReview', { id: id, decision: decision, reason: reason, cancelIds: decision === '核准' ? cancelIds : [], withInit: true, withLeave: true });
   if (!r.ok) return msg('lvMsg', 'err', r.error);
-  await afterAction(r);
-  await loadLeave(true);
+  await afterAction(r); await takeLeave(r);
   msg('lvMsg', 'ok', id + (decision === '核准' ? ' 已核准，請依內部流程通知護理站、廚房。' + (r.cancelled.length ? '\n已取消探視 ' + r.cancelled.join('、') + '，請通知家屬。' : '') : ' 已退回。'));
 }
 async function leaveBack(id) {
   const t = ($('bt' + id) || {}).value || '';
-  const r = await api('staffLeaveBack', { id: id, time: t, withInit: true });
+  const r = await api('staffLeaveBack', { id: id, time: t, withInit: true, withLeave: true });
   if (!r.ok) return msg('lvMsg', 'err', r.error);
-  await afterAction(r); await loadLeave(true);
+  await afterAction(r); await takeLeave(r);
   msg('lvMsg', 'ok', r.leave.bed + ' ' + r.leave.resident + ' 已返院（' + r.leave.actualBack + '）');
 }
 
@@ -492,10 +496,10 @@ function padClear() { if (!PAD) return; PAD.g.fillStyle = '#fff'; PAD.g.fillRect
 async function doSignOut(id) {
   if (!PAD || PAD.n < 8) return msg('sgMsg', 'err', '請陪同家屬先簽名');
   $('sgBtn').disabled = true;
-  const r = await api('staffLeaveOut', { id: id, sign: PAD.c.toDataURL('image/png'), time: $('sgTime').value, withInit: true });
+  const r = await api('staffLeaveOut', { id: id, sign: PAD.c.toDataURL('image/png'), time: $('sgTime').value, withInit: true, withLeave: true });
   if (!r.ok) { $('sgBtn').disabled = false; return msg('sgMsg', 'err', r.error); }
   closeSign();
-  await afterAction(r); await loadLeave(true);
+  await afterAction(r); await takeLeave(r);
   msg('lvMsg', 'ok', r.leave.bed + ' ' + r.leave.resident + ' 已出門（' + r.leave.actualOut + '），預計返院 ' + r.leave.backLabel);
 }
 
@@ -514,7 +518,11 @@ async function leaveFind(keepMsg) {
   const r = await api('staffLeaveFind', { bed: bed });
   if (!$('lvList')) return;
   if (!r.ok) return msg('lvMsg', 'err', r.error);
-  $('lvList').innerHTML = r.leaves.length ? r.leaves.map(x => {
+  renderFind(bed, r.leaves);
+}
+function renderFind(bed, leaves) {
+  if (!$('lvList')) return;
+  $('lvList').innerHTML = leaves.length ? leaves.map(x => {
     let acts = '';
     if (x.status === '待審核' || x.status === '已核准') acts += '<input id="cr' + x.id + '" placeholder="取消原因（選填）"><button class="btn sm warn" onclick="leaveCancel(\'' + x.id + '\')">取消</button>';
     const fix = ['已核准', '外出中', '已返院'].indexOf(x.status) >= 0 ? '<div class="acts"><span class="hint">補登／修正：</span><input type="datetime-local" id="fo' + x.id + '" value="' + dtLocal(x.actualOut) + '" title="實際出門">' +
@@ -544,26 +552,31 @@ function drawLeaveForm(bed) {
 }
 async function leaveApply(bed) {
   $('aBtn').disabled = true;
+  $('aBtn').textContent = '送出中…';
   const r = await api('staffLeaveApply', { bed: bed, outDate: $('aoD').value, outTime: $('aoT').value, backDate: $('abD').value, backTime: $('abT').value,
     escort: $('aEs').value, relation: $('aRel').value, escortPhone: $('aPh').value, reason: $('aRs').value, note: $('aNt').value,
-    meal: (document.querySelector('input[name="aMeal"]:checked') || {}).value || '', agree: $('aOk').checked, withInit: true });
-  $('aBtn').disabled = false;
-  if (!r.ok) return msg('lvMsg', 'err', r.error);
-  await afterAction(r); LD = Object.assign(LD, { pending: LD.pending.concat([r.leave]) });
-  msg('lvMsg', 'ok', '已代填 ' + r.leave.id + '（' + r.leave.outLabel + ' 至 ' + r.leave.backLabel + '），請到「待審核」核准。');
-  leaveFind(true);
+    meal: (document.querySelector('input[name="aMeal"]:checked') || {}).value || '', agree: $('aOk').checked, withInit: true, withLeave: true });
+  if (!r.ok) { $('aBtn').disabled = false; $('aBtn').textContent = '送出申請'; return msg('lvMsg', 'err', r.error); }
+  await afterAction(r);
+  // 代填完的下一步就是核准：直接跳到「待審核」
+  LSUB = 'pending'; await takeLeave(r);
+  msg('lvMsg', 'ok', '已代填 ' + r.leave.id + '（' + r.leave.outLabel + ' 至 ' + r.leave.backLabel + '），確認無誤請按「核准」。');
 }
 async function leaveCancel(id) {
   if (!confirm('確定取消 ' + id + '？')) return;
-  const r = await api('staffLeaveCancel', { id: id, reason: ($('cr' + id) || {}).value || '', withInit: true });
+  const bed = bedOf(($('lvRes') || {}).value);
+  const r = await api('staffLeaveCancel', { id: id, reason: ($('cr' + id) || {}).value || '', withInit: true, withLeave: true, findBed: bed });
   if (!r.ok) return msg('lvMsg', 'err', r.error);
-  await afterAction(r); msg('lvMsg', 'ok', id + ' 已取消。'); leaveFind(true);
+  await afterAction(r); if (r.leaveData) LD = r.leaveData;
+  msg('lvMsg', 'ok', id + ' 已取消。'); if (r.find) renderFind(bed, r.find); else leaveFind(true);
 }
 async function leaveFix(id) {
   const o = ($('fo' + id) || {}).value || '', b = ($('fb' + id) || {}).value || '';
-  const r = await api('staffLeaveFix', { id: id, actualOut: o.replace('T', ' '), actualBack: b.replace('T', ' '), withInit: true });
+  const bed = bedOf(($('lvRes') || {}).value);
+  const r = await api('staffLeaveFix', { id: id, actualOut: o.replace('T', ' '), actualBack: b.replace('T', ' '), withInit: true, withLeave: true, findBed: bed });
   if (!r.ok) return msg('lvMsg', 'err', r.error);
-  await afterAction(r); msg('lvMsg', 'ok', id + ' 已儲存：出門 ' + (r.leave.actualOut || '—') + '、返院 ' + (r.leave.actualBack || '—')); leaveFind(true);
+  await afterAction(r); if (r.leaveData) LD = r.leaveData;
+  msg('lvMsg', 'ok', id + ' 已儲存：出門 ' + (r.leave.actualOut || '—') + '、返院 ' + (r.leave.actualBack || '—')); if (r.find) renderFind(bed, r.find); else leaveFind(true);
 }
 
 start();
