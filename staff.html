@@ -350,7 +350,7 @@ async function loadList() {
   let html = '<h2 style="margin-top:12px">' + esc(r.label) + '　共 ' + r.rows.length + ' 組 ' + people + ' 位</h2>';
   const lv = (r.leaves || []).length ? '<h2 style="margin-top:16px">請假外出</h2><div class="tbl"><table><tr><th>出／返</th><th>時間</th><th>護號</th><th>床號</th><th>住民</th><th>陪同</th><th>預計返院</th><th>留餐</th><th>狀態</th></tr>' +
     r.leaves.map(x => '<tr><td>' + esc(x.kind) + '</td><td>' + esc(x.time) + '</td><td>' + esc(x.leave.pid) + '</td><td>' + esc(x.leave.bed) + '</td><td>' + esc(x.leave.resident) +
-      (x.leave.overnight ? '<span class="tag night">外宿</span>' : '') + '</td><td>' + esc(x.leave.escort + '（' + x.leave.relation + '）') + '</td><td>' + esc(x.leave.backLabel) + '</td><td>' + esc(x.leave.meal) + '</td><td>' + esc(x.leave.status) + '</td></tr>').join('') +
+      (x.leave.overnight ? '<span class="tag night">外宿</span>' : '') + '</td><td>' + esc(x.leave.escort + '（' + x.leave.relation + '）') + '</td><td>' + esc(x.leave.backLabel) + '</td><td>' + esc([x.kind === '出' ? x.leave.outMeal : '', x.leave.meal].filter(Boolean).join('、')) + '</td><td>' + esc(x.leave.status) + '</td></tr>').join('') +
     '</table></div>' : '';
   if (!r.rows.length) { $('lBody').innerHTML = html + '<div class="hint">沒有預約</div>' + lv; return; }
   html += '<div class="tbl"><table><tr><th>時段</th><th>樓層</th><th>護號</th><th>床號</th><th>住民</th><th>家屬</th><th>人數</th><th>手機</th><th>備註</th></tr>';
@@ -472,7 +472,8 @@ function leaveTags(x) {
 }
 function leaveItem(x, acts) {
   return '<div class="item' + (x.overdue ? ' late' : '') + '"><div class="top">' + esc(x.bed + ' ' + x.resident) + (x.pid ? '<span class="hint">　護號 ' + esc(x.pid) + '</span>' : '') + leaveTags(x) + '</div>' +
-    '<div class="sub">外出 ' + esc(x.outLabel) + '　→　預計返院 ' + esc(x.backLabel) + (x.meal ? '<span class="tag' + (/^留/.test(x.meal) ? ' walk' : '') + '">' + esc(x.meal) + '</span>' : '') + '<br>陪同 ' + esc(x.escort + '（' + x.relation + '）' + x.escortPhone) +
+    '<div class="sub">外出 ' + esc(x.outLabel) + '　→　預計返院 ' + esc(x.backLabel) + (x.meal ? '<span class="tag' + (/^留/.test(x.meal) ? ' walk' : '') + '">' + esc(x.meal) + '</span>' : '') +
+      (x.outMeal ? '<span class="tag' + (x.outMeal === '出門前用餐' ? ' walk' : '') + '">' + esc(x.outMeal) + '</span>' : '') + '<br>陪同 ' + esc(x.escort + '（' + x.relation + '）' + x.escortPhone) +
     (x.reason ? '　事由 ' + esc(x.reason) : '') + (x.note ? '<br>備註 ' + esc(x.note) : '') +
     (x.actualOut ? '<br>實際出門 ' + esc(x.actualOut) + '（' + esc(x.outBy) + (x.signed ? '，已簽名' : '') + '）' : '') +
     (x.actualBack ? '　實際返院 ' + esc(x.actualBack) + '（' + esc(x.backBy) + '）' : '') +
@@ -547,6 +548,7 @@ async function doSignOut(id) {
 }
 
 /* 查詢與補登、代填申請 */
+function outMealAsk(t) { return t >= '11:00' && t <= '12:30'; }
 function mealOf(t) { return t >= '11:00' && t <= '13:00' ? '中餐' : t >= '17:00' && t <= '19:00' ? '晚餐' : ''; }
 function drawLeaveFind() {
   $('lvBody').innerHTML = '<div class="grid"><div class="w4">' + residentField('lvRes', 'leaveFind()') + '</div></div>' +
@@ -582,11 +584,16 @@ function drawLeaveForm(bed) {
     '<div><label>預計返院日期</label><input type="date" id="abD" min="' + LD.today + '"></div><div><label>預計返院時間</label><input type="time" id="abT"></div>' +
     '<div><label>陪同人姓名</label><input id="aEs"></div><div><label>關係</label><input id="aRel" placeholder="例：兒子"></div>' +
     '<div class="w2"><label>陪同人手機</label><input id="aPh" type="tel" placeholder="09xxxxxxxx"></div>' +
-    '<div class="w4" id="aMeal"></div>' +
+    '<div class="w4" id="aOMeal"></div><div class="w4" id="aMeal"></div>' +
     '<div class="w2"><label>事由 <span class="opt">選填</span></label><input id="aRs" placeholder="例：回家過節"></div><div class="w2"><label>備註 <span class="opt">選填</span></label><input id="aNt"></div></div>' +
     '<label class="chk"><input type="checkbox" id="aOk"><span>已向家屬說明外出注意事項（' + esc(LD.consent) + '）</span></label>' +
     '<button class="btn" id="aBtn" onclick="leaveApply(\'' + bed + '\')">送出申請</button>';
   $('aoD').onchange = () => { if (!$('abD').value || $('abD').value < $('aoD').value) $('abD').value = $('aoD').value; };
+  $('aoT').onchange = $('aoT').oninput = () => {
+    const old = (document.querySelector('input[name="aOMeal"]:checked') || {}).value || '';
+    $('aOMeal').innerHTML = outMealAsk($('aoT').value) ? '<label>' + esc($('aoT').value) + ' 外出，出門前是否在院內用中餐？</label><div class="acts" style="margin-top:0">' +
+      ['是', '否'].map(x => '<label class="chk" style="margin:0"><input type="radio" name="aOMeal" value="' + x + '"' + (old === x ? ' checked' : '') + '><span>' + (x === '是' ? '用完中餐再出門' : '不用') + '</span></label>').join('') + '</div>' : '';
+  };
   $('abT').onchange = $('abT').oninput = () => {
     const k = mealOf($('abT').value), old = (document.querySelector('input[name="aMeal"]:checked') || {}).value || '';
     $('aMeal').innerHTML = k ? '<label>預計 ' + esc($('abT').value) + ' 返院，是否留' + k + '？</label><div class="acts" style="margin-top:0">' +
@@ -598,7 +605,8 @@ async function leaveApply(bed) {
   $('aBtn').textContent = '送出中…';
   const r = await api('staffLeaveApply', { bed: bed, outDate: $('aoD').value, outTime: $('aoT').value, backDate: $('abD').value, backTime: $('abT').value,
     escort: $('aEs').value, relation: $('aRel').value, escortPhone: $('aPh').value, reason: $('aRs').value, note: $('aNt').value,
-    meal: (document.querySelector('input[name="aMeal"]:checked') || {}).value || '', agree: $('aOk').checked, withInit: true, withLeave: true });
+    meal: (document.querySelector('input[name="aMeal"]:checked') || {}).value || '',
+    outMeal: (document.querySelector('input[name="aOMeal"]:checked') || {}).value || '', agree: $('aOk').checked, withInit: true, withLeave: true });
   if (!r.ok) { $('aBtn').disabled = false; $('aBtn').textContent = '送出申請'; return msg('lvMsg', 'err', r.error); }
   await afterAction(r);
   // 代填完的下一步就是核准：直接跳到「待審核」
